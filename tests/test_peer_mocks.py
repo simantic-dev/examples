@@ -450,3 +450,16 @@ def test_scenarios_parse_and_reference_existing_scripts():
         for m in doc["machines"].values():
             for part in m["parts"]:
                 assert (sc.parent / part["script"]).is_file(), (sc, part)
+
+
+def test_ws2812_decodes_one_grb_pixel_from_edge_times():
+    led, _, _ = load("led/ws2812.py", "Slave")
+    edges, t = [], 0
+    for byte in (0x12, 0x34, 0x56):  # G, R, B on the wire
+        for i in range(7, -1, -1):
+            high = 800 if byte >> i & 1 else 400  # T1H / T0H, datasheet nominal
+            edges += [(t, 1), (t + high, 0)]
+            t += 1250
+    led.on_burst(0, edges)
+    assert led.frames == [[(0x12, 0x34, 0x56)]]
+    assert led.bad == 0
