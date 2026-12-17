@@ -46,7 +46,7 @@ python -m pytest tests
 | SPI | `peers/spi/good_icm42688.py`: TDK ICM-42688-P IMU, registers, FIFO, ODR from the firmware's config. | `peers/spi/faulty_icm42688.py`: wrong WHO_AM_I, FIFO that reports a count but returns empty packets, stuck gyro, bit-flipped accel. |
 | CAN | `peers/can/good_dronecan.py`: DroneCAN anonymous node-ID allocation, then 1 Hz NodeStatus. | `peers/can/faulty_echo.py`: echoes each frame with a flipped last byte, wrong ID, short DLC, long DLC, then once clean. |
 | Ethernet | `peers/eth/good_arp_udp.py`: answers ARP, echoes UDP on port 7 with correct IPv4 and UDP checksums. | `peers/eth/faulty_frames.py`: bad FCS, runt, foreign MAC, bad IPv4 checksum, bad UDP checksum, between good frames. |
-| BLE | `peers/ble/host_central.py`: a BLE central a host process drives over TCP (scan, connect, GATT read/write/notify); client `peers/ble/host_central_client.py` has a bleak-like API. Not deterministic (wall-clock host): for local testing, not CI gates. | |
+| BLE | `peers/ble/host_central.py`: a BLE central a host process drives over TCP (scan, connect, GATT read/write/notify); client `peers/ble/host_central_client.py` has a bleak-like API. Not deterministic (wall-clock host): for local testing, not CI gates. `peers/ble/impossible_provider.py` puts an iOS Simulator app on top of it: it serves [ImpossiBLE](https://github.com/mickeyl/ImpossiBLE)'s socket, so the app's CoreBluetooth calls reach the simulated firmware. | |
 | GPIO (LED) | `peers/led/ws2812.py`: WS2812 / SK6812 chain decoder, burst mode, pixels from edge timestamps. | |
 
 Ethernet also has `peers/eth/tja1103.py` (NXP TJA1103 PHY on MDIO, clause 45), `peers/eth/udp_host.py` (an IPv4
