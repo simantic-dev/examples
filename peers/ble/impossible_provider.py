@@ -10,7 +10,11 @@ connects to and reads/writes the firmware running in `sim`. No radio, no Bluetoo
     # launch the simulator app with the ImpossiBLE shim as usual
 
 Written against ImpossiBLE 3.1.0 (commit 79f7b57). One app at a time; a new connection takes over. Central role
-only. Not answered: L2CAP channels (replied as an error), pairing, RSSI (always -50).
+only. Not answered: L2CAP channels (replied as an error), RSSI (always -50).
+
+Pairing is as on a phone, where CoreBluetooth has no pair call: a read, write or subscribe the firmware refuses with
+ATT "insufficient authentication" (0x05) or "insufficient encryption" (0x0F) pairs the link (Just Works, no bond kept)
+and is sent once more; the app sees the error only if pairing fails. Passkey entry is not offered.
 """
 import argparse
 import base64
@@ -175,22 +179,36 @@ class Provider:
         reply = {"type": reply_type, "id": pid, key: obj_id, "error": ""}
         data = base64.b64decode(m.get("value") or "")
         with_response = t != "write" or m.get("writeType", 0) == 0
+
+        def op():
+            if t in ("read", "readDescriptor"):
+                value = base64.b64encode(self.c.read_gatt_char(handle)).decode()
+                reply.update({"value": None, "valueB64": value} if t == "readDescriptor" else {"value": value})
+            elif t in ("write", "writeDescriptor"):
+                self.c.write_gatt_char(handle, data, response=with_response)
+            elif m.get("enabled"):
+                props = self.gatt[obj_id]["properties"]
+                self.c.start_notify(handle, lambda _h, v: self.send(
+                    {"type": "didUpdateValue", "id": pid, key: obj_id, "value": base64.b64encode(v).decode(),
+                     "error": ""}), indicate=not props & 0x10)
+            else:
+                self.c.stop_notify(handle)
+
         try:
             if handle is None:
                 raise KeyError("unknown attribute")
             with self.lock:
-                if t in ("read", "readDescriptor"):
-                    value = base64.b64encode(self.c.read_gatt_char(handle)).decode()
-                    reply.update({"value": None, "valueB64": value} if t == "readDescriptor" else {"value": value})
-                elif t in ("write", "writeDescriptor"):
-                    self.c.write_gatt_char(handle, data, response=with_response)
-                elif m.get("enabled"):
-                    props = self.gatt[obj_id]["properties"]
-                    self.c.start_notify(handle, lambda _h, v: self.send(
-                        {"type": "didUpdateValue", "id": pid, key: obj_id, "value": base64.b64encode(v).decode(),
-                         "error": ""}), indicate=not props & 0x10)
-                else:
-                    self.c.stop_notify(handle)
+                try:
+                    op()
+                except HostCentralError as e:
+                    if not e.att or e.att["code"] not in (0x05, 0x0F):
+                        raise
+                    try:
+                        self.c.pair()
+                    except (HostCentralError, TimeoutError):  # the reply of ImpossiBLE's MockServer.sendAuthError
+                        return self.send(dict(reply, value="", error="Insufficient authentication",
+                                              errorDomain="CBATTErrorDomain", errorCode=5))
+                    op()
             if t == "setNotify":
                 reply["enabled"] = bool(m.get("enabled"))
         except (HostCentralError, TimeoutError, KeyError) as e:

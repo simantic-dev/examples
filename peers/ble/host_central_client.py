@@ -7,6 +7,7 @@
         c.read_gatt_char("2a47")                         # a UUID (16-bit or full) or a value handle
         c.write_gatt_char(0x0c, b"\\x01\\x01", response=True)
         c.start_notify("2a19", lambda handle, data: print(handle, data.hex()))
+        c.pair()                                         # after ATT 0x05/0x0F; pair(passkey=123456) for passkey entry
         c.disconnect()
 
 Mapping from bleak: `BleakScanner.discover` -> `scan`, `BleakClient.connect` -> `connect`, `.services` ->
@@ -15,7 +16,7 @@ names. A notify callback gets `(value_handle, bytes)` and runs on the client's r
 `t_us` of the last reply is `c.t_us`; `wait(us)` returns after that much virtual time.
 
 Not deterministic (wall-clock host, see host_central.py). Errors raise `HostCentralError`; a failed ATT request
-carries `.att = {"opcode", "handle", "code"}`.
+carries `.att = {"opcode", "handle", "code"}`, a refused pairing `.code` (the SMP reason).
 """
 import itertools
 import json
@@ -28,6 +29,7 @@ class HostCentralError(Exception):
     def __init__(self, reply):
         super().__init__(reply.get("message") or reply.get("error"))
         self.att = {k: reply[k] for k in ("opcode", "handle", "code")} if reply.get("error") == "att" else None
+        self.code = reply.get("code")
 
 
 def _full(uuid):
@@ -130,6 +132,9 @@ class HostCentral:
         handle = self._value_handle(char)
         self.request("unsubscribe", handle=handle)
         self._subs.pop(handle, None)
+
+    def pair(self, passkey=None):
+        self.request("pair", **({} if passkey is None else {"passkey": int(passkey)}))
 
     def disconnect(self):
         self.request("disconnect")
