@@ -188,6 +188,8 @@ class Peer:
                 self.cur["deadline"] = now + int(req["us"])
             elif op == "scan":
                 self.seen.clear()
+                if hasattr(self.ctx, "start_scan"):  # sim 0.11.7: ask every advertiser for its scan response again
+                    self.ctx.start_scan()
                 self.cur["deadline"] = now + int(req.get("ms", 1000)) * 1000
             elif op == "connect":
                 if self.connected:
