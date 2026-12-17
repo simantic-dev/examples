@@ -22,6 +22,7 @@ event carries `t_us`, the virtual time in microseconds. Requests run one at a ti
 | {"op":"write","handle":N,"data":"hex","response":true}      | {"ok":true}; `response:false` is a Write Command (ATT 0x52)    |
 | {"op":"subscribe","handle":N,"indicate":false}              | {"ok":true}  (writes the CCCD that follows value handle N)     |
 | {"op":"unsubscribe","handle":N}                             | {"ok":true}                                                    |
+| {"op":"pair","passkey":123456,"timeout_ms":30000}          | {"ok":true} once the link is encrypted (see below)             |
 | {"op":"disconnect"}                                         | {"ok":true} once the link is down                              |
 | {"op":"wait","us":N} / {"op":"time"}                        | {"ok":true} after N microseconds of virtual time / at once     |
 
@@ -32,6 +33,12 @@ event carries `t_us`, the virtual time in microseconds. Requests run one at a ti
 Events: {"event":"notify","handle":N,"data":"hex","indication":false} and {"event":"disconnected","reason":N}.
 
 `write` with data longer than MTU-3 is refused (Prepare/Execute Write is not implemented).
+
+`pair` starts SMP pairing as the central and replies when LL encryption is on; on an already encrypted link it replies
+at once. The central pairs as a phone does (KeyboardDisplay, Secure Connections when the peripheral has it) but keeps
+no bond: Just Works unless the peripheral asks for MITM protection, and every new connection pairs again. `passkey` is
+what the user would type for a peripheral that displays one (default 0); a numeric comparison is accepted. A refused
+pairing replies {"error":"pairing failed","code":N} (N the SMP reason), no encryption in time {"error":"pair timeout"}.
 """
 import collections
 import json
@@ -90,6 +97,12 @@ def _entries(pdu, size, first):
 
 
 class Peer:
+    active_scan = True  # SCAN_REQ every ADV_IND, so the scan response's name and UUIDs join the scan result
+    io_capabilities = "KeyboardDisplay"  # a phone; read by the link layer at connect
+    # shortcut: no bond, so a reconnect pairs again. With one the link layer re-encrypts in the first connection event
+    # and stock NimBLE on the C3 then drops the link (sim 0.11.6); turn bonding on once that works.
+    bonding = False
+
     def __init__(self, ctx):
         self.ctx = ctx
         self.inbox = queue.Queue()
@@ -98,6 +111,7 @@ class Peer:
         self.seen = collections.OrderedDict()
         self.target = None      # (addr upper-case or None, name substring or None)
         self.connected = False
+        self.encrypted = False
         self.mtu = 23
         self.services = []
         self.cur = None         # request in flight: dict(req, kind, gen, deadline)
@@ -172,6 +186,8 @@ class Peer:
             self._finish({"ok": True, "devices": devices})
         elif kind == "wait":
             self._finish({"ok": True})
+        elif kind == "pair":
+            self._finish({"error": "pair timeout"})
         else:  # connect
             self.target = None
             self._finish({"error": "connect timeout"})
@@ -186,6 +202,8 @@ class Peer:
                 self.cur["deadline"] = now + int(req["us"])
             elif op == "scan":
                 self.seen.clear()
+                if hasattr(self.ctx, "start_scan"):  # sim 0.11.7: ask every advertiser for its scan response again
+                    self.ctx.start_scan()
                 self.cur["deadline"] = now + int(req.get("ms", 1000)) * 1000
             elif op == "connect":
                 if self.connected:
@@ -199,6 +217,14 @@ class Peer:
                 if not self.connected:
                     raise RuntimeError("not connected")
                 self.ctx.disconnect()
+            elif op == "pair":
+                if not self.connected:
+                    raise RuntimeError("not connected")
+                if self.encrypted:
+                    self._finish({"ok": True})
+                else:
+                    self.cur["deadline"] = now + int(req.get("timeout_ms", 30000)) * 1000  # SMP's own timeout is not modelled
+                    self.ctx.pair()
             else:
                 if not self.connected:
                     raise RuntimeError("not connected")
@@ -214,11 +240,21 @@ class Peer:
 
     def on_adv(self, addr, data):
         name, uuids = parse_adv(data)
-        self.seen[addr] = {"name": name, "uuids": uuids, "data": bytes(data).hex()}
+        old = self.seen.get(addr, {})  # keep what the scan response added
+        self.seen[addr] = {"name": name or old.get("name", ""), "uuids": uuids + [u for u in old.get("uuids", []) if u not in uuids],
+                           "data": bytes(data).hex()}
         if not self.target or self.cur is None or self.cur["kind"] != "connect":
             return False
         want_addr, want_name = self.target
         return (addr.upper() == want_addr) if want_addr else bool(want_name and want_name in name)
+
+    def on_scan_rsp(self, addr, data):
+        name, uuids = parse_adv(data)
+        dev = self.seen.get(addr)
+        if dev is None:
+            return
+        dev["name"] = name or dev["name"]
+        dev["uuids"] += [u for u in uuids if u not in dev["uuids"]]
 
     def on_connect(self):
         self.connected = True
@@ -228,8 +264,22 @@ class Peer:
             self.cur["gen"] = self._connect_op()
             self._step(None)
 
+    # --- pairing hooks: the link layer runs SMP and LL encryption ---
+    def on_passkey(self):
+        return int(self.cur["req"].get("passkey", 0)) if self.cur else 0
+
+    def on_encrypted(self):
+        self.encrypted = True
+        if self.cur and self.cur["kind"] == "pair":
+            self._finish({"ok": True})
+
+    def on_pairing_failed(self, code):
+        if self.cur and self.cur["kind"] == "pair":
+            self._finish({"error": "pairing failed", "code": code})
+
     def on_disconnect(self, reason):
         self.connected = False
+        self.encrypted = False
         self.services = []
         self._emit({"event": "disconnected", "reason": reason})
         if self.cur and self.cur["kind"] not in ("scan", "wait"):
