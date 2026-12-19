@@ -90,6 +90,8 @@ def _entries(pdu, size, first):
 
 
 class Peer:
+    active_scan = True  # SCAN_REQ every ADV_IND, so the scan response's name and UUIDs join the scan result
+
     def __init__(self, ctx):
         self.ctx = ctx
         self.inbox = queue.Queue()
@@ -186,6 +188,8 @@ class Peer:
                 self.cur["deadline"] = now + int(req["us"])
             elif op == "scan":
                 self.seen.clear()
+                if hasattr(self.ctx, "start_scan"):  # sim 0.11.7: ask every advertiser for its scan response again
+                    self.ctx.start_scan()
                 self.cur["deadline"] = now + int(req.get("ms", 1000)) * 1000
             elif op == "connect":
                 if self.connected:
@@ -214,11 +218,21 @@ class Peer:
 
     def on_adv(self, addr, data):
         name, uuids = parse_adv(data)
-        self.seen[addr] = {"name": name, "uuids": uuids, "data": bytes(data).hex()}
+        old = self.seen.get(addr, {})  # keep what the scan response added
+        self.seen[addr] = {"name": name or old.get("name", ""), "uuids": uuids + [u for u in old.get("uuids", []) if u not in uuids],
+                           "data": bytes(data).hex()}
         if not self.target or self.cur is None or self.cur["kind"] != "connect":
             return False
         want_addr, want_name = self.target
         return (addr.upper() == want_addr) if want_addr else bool(want_name and want_name in name)
+
+    def on_scan_rsp(self, addr, data):
+        name, uuids = parse_adv(data)
+        dev = self.seen.get(addr)
+        if dev is None:
+            return
+        dev["name"] = name or dev["name"]
+        dev["uuids"] += [u for u in uuids if u not in dev["uuids"]]
 
     def on_connect(self):
         self.connected = True
