@@ -1,6 +1,6 @@
 # Ethernet: the good and the faulty peer on the same wiring, as two machines running
 # YOUR firmware (not shipped). Run from this directory:
-#   sim --scenario scenario.yaml --timeout 12
+#   sim run --scenario scenario.yaml --timeout 12
 # Change mcu, bus, pins and baud to match your firmware.
 machines:
   good:
