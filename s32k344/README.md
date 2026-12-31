@@ -1,11 +1,13 @@
 # S32K344 Ethernet (NXP MR-CANHUBK344)
 
-Two runnable setups for the S32K344's Ethernet MAC on the `mr_canhubk3` board, both on stock Zephyr. Nothing here is
-firmware we wrote for the simulator: `udp-echo` is Zephyr's own `samples/net/sockets/echo_server`, and `ethercat` is
+Two runnable setups for the S32K344's Ethernet MAC on the `mr_canhubk3` board, both using Zephyr.
+`udp-echo` is Zephyr's own `samples/net/sockets/echo_server`, and `ethercat` is
 SOEM, the open-source EtherCAT MainDevice, on Zephyr raw sockets.
 
 Needs `sim` 0.10.11 or newer (`sim update`), a Zephyr workspace (`west`, `ZEPHYR_BASE`) and the Zephyr SDK.
-Run everything from the root of this repo.
+Run everything from the root of this repo. Both build scripts apply [emac-tx.overlay](emac-tx.overlay) to enable
+the RMII transmit pins. Without output buffers on PTB5, PTB4 and PTE9 the PHY can report a link while no frames
+reach the wire. Rebuild older ELFs before running these scenarios.
 
 ## udp-echo: stock Zephyr networking
 
@@ -29,8 +31,19 @@ SOEM finds three EtherCAT SubDevices chained in a ring (`ethercat/peer_sub1..3.p
 `peers/eth/ethercat_sub.py`), maps their process data, takes them to OP and runs 200 cycles of LRW at 1 ms, checking
 the working counter and that each SubDevice echoes its outputs. Expected:
 `ecat: slaves 3`, `ecat: cycles 200 ok 200 lost 0 badwkc 0 echo_err 0`, `ecat: RESULT: PASS`.
-Edit a `peer_subN.py` to inject faults: `drop_every`/`drop_after` loses frames, `stuck_safeop` keeps a SubDevice out
-of OP with an AL status code; the MainDevice reports both.
+
+### Try a failure
+
+Add these entries to `CONFIG` in [peer_sub2.py](ethercat/peer_sub2.py) and rerun the same `sim run` command without rebuilding.
+
+```python
+    "drop_after": 100,
+    "drop_every": 10,
+```
+
+The second device now drops every tenth logical frame after the first hundred. Look for a nonzero `lost` count
+and `ecat: RESULT: FAIL`. Remove both entries to restore the passing run. To test a device that refuses to enter
+OP instead, set `"stuck_safeop": True` in the same dictionary.
 
 ## How it is wired
 

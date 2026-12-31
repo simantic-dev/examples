@@ -1,0 +1,8 @@
+/* mr_canhubk3 routes TXD0, TXD1 and TX_EN to PTB5, PTB4 and PTE9.
+ * The SIUL2 output buffers must also be enabled to drive the PHY.
+ */
+&emac0_default {
+	group2 {
+		output-enable;
+	};
+};
