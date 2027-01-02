@@ -6,8 +6,8 @@
 # wire, the part's colour order) per pixel. A bit whose rising-edge period is outside PERIOD_NS +- PERIOD_TOL_NS counts as bad,
 # and so does a frame whose bit count is not a multiple of 24. The line idles low, so a frame ends with the burst gap
 # (BURST_GAP_NS, above any in-frame low and below the >50 us reset that latches the pixels).
-# Every frame is logged: `WS2812 frame <n>: <pixels> px grb=<hex per pixel...> bad=<bits>`; self.frames holds the decoded
-# frames ([(g, r, b), ...] each) and self.bad the total count of bad bits and ragged frames.
+# Every frame is logged: `WS2812 frame <n>: <pixels> px grb=<hex per pixel...> bad=<bits>`; self.frames counts the frames
+# and self.bad the bad bits and ragged frames. No frame is kept: a list of them grows all run and slows Python's garbage collector.
 #
 # MODELED SIMPLIFICATION: no reset-latch timing check (a frame's pixels show as soon as its burst ends), no
 # daisy-chain shift (the whole frame belongs to this one peer), no RGBW (SK6812 4-byte pixels read as ragged).
@@ -40,14 +40,14 @@ class Slave:
 
     def __init__(self, ctx):
         self.ctx = ctx
-        self.frames = []
+        self.frames = 0
         self.bad = 0
 
     def on_burst(self, line, edges):
         data, bad = decode(edges)
         pixels = [tuple(data[i:i + 3]) for i in range(0, len(data) - len(data) % 3, 3)]
-        self.frames.append(pixels)
+        self.frames += 1
         self.bad += bad
         self.ctx.info("WS2812 frame %d: %d px grb=%s bad=%d" % (
-            len(self.frames), len(pixels), " ".join("%02x%02x%02x" % p for p in pixels), bad))
+            self.frames, len(pixels), " ".join("%02x%02x%02x" % p for p in pixels), bad))
         return None
