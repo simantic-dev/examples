@@ -26,6 +26,7 @@ class Ctx:
         self.order = []      # "send"/"wire", in call order
         self.timers = []     # ("periodic"|"oneshot"|"cancel", us)
         self.pins = []       # (line, level) of ctx.gpio(line).set(level)
+        self.logs = []       # args of ctx.info/warning/error/debug/noisy
 
     def send(self, *a, **k):
         self.sent.append((a, k))
@@ -53,7 +54,7 @@ class Ctx:
         return Pin()
 
     def log(self, *a):
-        pass
+        self.logs.append(a)
 
     info = warning = error = debug = noisy = log
 
@@ -453,7 +454,7 @@ def test_scenarios_parse_and_reference_existing_scripts():
 
 
 def test_ws2812_decodes_one_grb_pixel_from_edge_times():
-    led, _, _ = load("led/ws2812.py", "Slave")
+    led, ctx, _ = load("led/ws2812.py", "Slave")
     edges, t = [], 0
     for byte in (0x12, 0x34, 0x56):  # G, R, B on the wire
         for i in range(7, -1, -1):
@@ -461,5 +462,6 @@ def test_ws2812_decodes_one_grb_pixel_from_edge_times():
             edges += [(t, 1), (t + high, 0)]
             t += 1250
     led.on_burst(0, edges)
-    assert led.frames == [[(0x12, 0x34, 0x56)]]
+    assert led.frames == 1
+    assert ctx.logs == [("WS2812 frame 1: 1 px grb=123456 bad=0",)]
     assert led.bad == 0
